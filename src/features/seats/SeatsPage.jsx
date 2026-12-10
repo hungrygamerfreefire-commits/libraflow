@@ -1,38 +1,109 @@
-import { useState, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { Plus, Search, Building2, Star } from "lucide-react";
-import { initialFloors, createInitialSeats, getSeatSummary } from "./seatData";
+import { supabase } from "../../lib/supabaseClient";
+import { useAuth } from "../../contexts/AuthContext";
+import { getSeatSummary } from "./seatData";
 import SeatCard from "./SeatCard";
 import SeatDetailModal from "./SeatDetailModal";
 import AddSeatModal from "./AddSeatModal";
 
 export default function SeatsPage() {
-  const [floors, setFloors] = useState(initialFloors);
-  const [seats, setSeats] = useState(() => createInitialSeats());
+  const { library } = useAuth();
+  const [floors, setFloors] = useState([]);
+  const [seats, setSeats] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [activeFloor, setActiveFloor] = useState("All");
   const [statusFilter, setStatusFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedSeat, setSelectedSeat] = useState(null);
   const [showAddModal, setShowAddModal] = useState(false);
 
-  const handleAddFloor = () => {
-    const name = window.prompt("Naye Floor ya Room ka naam likhein (e.g. Second Floor):");
-    if (name && name.trim() && !floors.includes(name.trim())) {
-      setFloors([...floors, name.trim()]);
+  const loadData = useCallback(async () => {
+    if (!library?.id) return;
+    setLoading(true);
+
+    const [{ data: floorRows }, { data: seatRows }, { data: shiftRows }, { data: bookingRows }] =
+      await Promise.all([
+        supabase.from("floors").select("*").eq("library_id", library.id).order("sort_order"),
+        supabase.from("seats").select("*, floors(name)").eq("library_id", library.id).order("seat_number"),
+        supabase.from("shifts").select("*").eq("library_id", library.id).eq("is_active", true),
+        supabase
+          .from("bookings")
+          .select("*, students(full_name)")
+          .eq("library_id", library.id)
+          .eq("status", "Active"),
+      ]);
+
+    const activeShifts = shiftRows || [];
+    const activeBookings = bookingRows || [];
+
+    const mappedSeats = (seatRows || []).map((row) => {
+      const seatShifts = activeShifts.map((sh) => {
+        const match = activeBookings.find(
+          (b) => b.seat_id === row.id && b.shift_id === sh.id
+        );
+        return {
+          id: sh.id,
+          name: sh.name,
+          timing: `${sh.start_time.slice(0, 5)}–${sh.end_time.slice(0, 5)}`,
+          student: match?.students?.full_name || null,
+          payment: match ? "Paid" : null,
+          status: match ? "occupied" : "available",
+        };
+      });
+
+      return {
+        id: row.id,
+        seatNumber: row.seat_number,
+        floorId: row.floor_id,
+        floor: row.floors?.name || "Unassigned",
+        isActive: row.is_active,
+        shifts: seatShifts,
+      };
+    });
+
+    setFloors(floorRows || []);
+    setSeats(mappedSeats);
+    setLoading(false);
+  }, [library?.id]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handleAddFloor = async () => {
+    const name = window.prompt("Naye Floor ya Room ka naam likhein (e.g. First Floor):");
+    if (!name || !name.trim()) return;
+
+    const { error } = await supabase.from("floors").insert({
+      library_id: library.id,
+      name: name.trim(),
+      sort_order: floors.length + 1,
+    });
+    if (!error) loadData();
+  };
+
+  const handleAddSeats = async (newSeats) => {
+    const rows = newSeats.map((s) => ({ ...s, library_id: library.id }));
+    const { error } = await supabase.from("seats").insert(rows);
+    if (!error) loadData();
+    else alert(error.message);
+  };
+
+  const handleUpdateSeat = async (seatId, updates) => {
+    const { error } = await supabase.from("seats").update(updates).eq("id", seatId);
+    if (!error) {
+      await loadData();
+      setSelectedSeat(null);
     }
   };
 
-  const handleUpdateSeat = (updated) => {
-    setSeats((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-    setSelectedSeat(updated);
-  };
-
-  const handleDeleteSeat = (seatId) => {
-    setSeats((prev) => prev.filter((s) => s.id !== seatId));
-    setSelectedSeat(null);
-  };
-
-  const handleAddSeats = (newSeats) => {
-    setSeats((prev) => [...prev, ...newSeats]);
+  const handleDeleteSeat = async (seatId) => {
+    const { error } = await supabase.from("seats").delete().eq("id", seatId);
+    if (!error) {
+      setSelectedSeat(null);
+      loadData();
+    }
   };
 
   const filteredSeats = useMemo(() => {
@@ -55,12 +126,11 @@ export default function SeatsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-white sm:text-2xl">Seat Management</h1>
           <p className="mt-1 text-sm text-brand-muted">
-            Click any seat to inspect shifts, student allocations &amp; payments.
+            Live seats synced with your Supabase database ({seats.length} total).
           </p>
         </div>
 
@@ -82,7 +152,6 @@ export default function SeatsPage() {
         </div>
       </div>
 
-      {/* Legend */}
       <div className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-800 bg-app-sidebar px-4 py-3 text-xs text-brand-muted">
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-full bg-brand-green" /> Available
@@ -92,9 +161,6 @@ export default function SeatsPage() {
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-full bg-brand-red" /> Payment Overdue
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-brand-yellow" /> Upcoming
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-full bg-slate-500" /> Maintenance
@@ -107,17 +173,27 @@ export default function SeatsPage() {
       {/* Floor Tabs + Search + Filter */}
       <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
         <div className="flex flex-wrap gap-2">
-          {["All", ...floors].map((f) => (
+          <button
+            onClick={() => setActiveFloor("All")}
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium sm:text-sm ${
+              activeFloor === "All"
+                ? "bg-brand-blue text-white"
+                : "border border-slate-800 bg-app-sidebar text-brand-muted hover:text-white"
+            }`}
+          >
+            All
+          </button>
+          {floors.map((f) => (
             <button
-              key={f}
-              onClick={() => setActiveFloor(f)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors sm:text-sm ${
-                activeFloor === f
+              key={f.id}
+              onClick={() => setActiveFloor(f.name)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium sm:text-sm ${
+                activeFloor === f.name
                   ? "bg-brand-blue text-white"
                   : "border border-slate-800 bg-app-sidebar text-brand-muted hover:text-white"
               }`}
             >
-              {f}
+              {f.name}
             </button>
           ))}
         </div>
@@ -142,17 +218,16 @@ export default function SeatsPage() {
             <option value="all">All Status</option>
             <option value="available">Available</option>
             <option value="occupied">Occupied</option>
-            <option value="overdue">Payment Overdue</option>
-            <option value="upcoming">Upcoming</option>
             <option value="maintenance">Maintenance</option>
           </select>
         </div>
       </div>
 
-      {/* Interactive Seat Grid */}
-      {filteredSeats.length === 0 ? (
+      {loading ? (
+        <div className="p-10 text-center text-sm text-brand-muted">Loading seats from Supabase...</div>
+      ) : filteredSeats.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-700 p-10 text-center text-sm text-brand-muted">
-          Koi seat match nahi hui. Filter ya search clear karke dekhein.
+          Koi seat nahi mili. Upar &quot;Add Seats&quot; se nayi seats jodein!
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
@@ -162,7 +237,6 @@ export default function SeatsPage() {
         </div>
       )}
 
-      {/* Modals */}
       {selectedSeat && (
         <SeatDetailModal
           seat={selectedSeat}

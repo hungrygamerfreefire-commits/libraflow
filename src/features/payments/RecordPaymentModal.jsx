@@ -1,51 +1,33 @@
 import { useState } from "react";
 import { X } from "lucide-react";
-import { initialStudents } from "../students/studentData";
 
-export default function RecordPaymentModal({ onClose, onSave }) {
-  const [studentId, setStudentId] = useState(initialStudents[0]?.studentId || "");
-  const [totalFee, setTotalFee] = useState(initialStudents[0]?.monthlyFee ?? 700);
-  const [amountPaid, setAmountPaid] = useState(initialStudents[0]?.monthlyFee ?? 700);
+export default function RecordPaymentModal({ students, onClose, onSave }) {
+  const [studentId, setStudentId] = useState(students[0]?.id || "");
+  const [amount, setAmount] = useState(700);
   const [method, setMethod] = useState("UPI");
   const [period, setPeriod] = useState("Dec 2026");
+  const [status, setStatus] = useState("Paid");
   const [transactionRef, setTransactionRef] = useState("");
   const [paymentDate, setPaymentDate] = useState(
     new Date().toISOString().split("T")[0]
   );
+  const [saving, setSaving] = useState(false);
 
-  const handleStudentChange = (id) => {
-    setStudentId(id);
-    const st = initialStudents.find((s) => s.studentId === id);
-    if (st) {
-      setTotalFee(st.monthlyFee);
-      setAmountPaid(st.monthlyFee);
-    }
-  };
-
-  const outstanding = Math.max(0, Number(totalFee) - Number(amountPaid));
-  const computedStatus =
-    Number(amountPaid) <= 0
-      ? "Pending"
-      : outstanding > 0
-      ? "Partial"
-      : "Paid";
-
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    const st = initialStudents.find((s) => s.studentId === studentId);
-    onSave({
-      id: `pay-${Date.now()}`,
-      receiptNo: `RCP-${String(Date.now()).slice(-6)}`,
-      studentId,
-      studentName: st?.fullName || "Student",
-      totalFee: Number(totalFee),
-      amountPaid: Number(amountPaid),
-      paymentDate,
-      method,
-      period,
-      transactionRef: transactionRef.trim() || "—",
-      status: computedStatus,
+    if (!studentId || Number(amount) <= 0) return;
+    setSaving(true);
+
+    await onSave({
+      student_id: studentId,
+      amount: Number(amount),
+      payment_date: paymentDate,
+      payment_method: method,
+      period_label: period.trim(),
+      transaction_ref: transactionRef.trim() || null,
+      status,
     });
+    setSaving(false);
     onClose();
   };
 
@@ -64,13 +46,14 @@ export default function RecordPaymentModal({ onClose, onSave }) {
             <div>
               <label className="mb-1 block text-xs font-medium text-brand-muted">Student</label>
               <select
+                required
                 value={studentId}
-                onChange={(e) => handleStudentChange(e.target.value)}
+                onChange={(e) => setStudentId(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-app-bg px-3 py-2 text-sm text-white focus:border-brand-blue focus:outline-none"
               >
-                {initialStudents.map((st) => (
-                  <option key={st.id} value={st.studentId}>
-                    {st.fullName} ({st.studentId})
+                {students.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.full_name} ({st.student_code})
                   </option>
                 ))}
               </select>
@@ -89,38 +72,29 @@ export default function RecordPaymentModal({ onClose, onSave }) {
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="mb-1 block text-xs font-medium text-brand-muted">Total Fee (₹)</label>
+              <label className="mb-1 block text-xs font-medium text-brand-muted">Amount (₹)</label>
               <input
                 type="number"
-                min="0"
+                min="1"
                 required
-                value={totalFee}
-                onChange={(e) => setTotalFee(e.target.value)}
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-app-bg px-3 py-2 text-sm text-white focus:border-brand-blue focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-brand-muted">Amount Paid (₹)</label>
-              <input
-                type="number"
-                min="0"
-                max={totalFee}
-                required
-                value={amountPaid}
-                onChange={(e) => setAmountPaid(e.target.value)}
+              <label className="mb-1 block text-xs font-medium text-brand-muted">Payment Status</label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-app-bg px-3 py-2 text-sm text-white focus:border-brand-blue focus:outline-none"
-              />
+              >
+                <option value="Paid">Paid</option>
+                <option value="Partial">Partial</option>
+                <option value="Pending">Pending</option>
+                <option value="Overdue">Overdue</option>
+              </select>
             </div>
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-app-card px-3.5 py-2 text-xs">
-            <span className="text-brand-muted">
-              Outstanding Balance:{" "}
-              <strong className={outstanding > 0 ? "text-amber-400" : "text-green-400"}>
-                ₹{outstanding}
-              </strong>
-            </span>
-            <span className="font-semibold text-white">Status: {computedStatus}</span>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -169,9 +143,10 @@ export default function RecordPaymentModal({ onClose, onSave }) {
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-brand-blue px-4 py-2 text-sm font-semibold text-white hover:bg-blue-600"
+              disabled={saving}
+              className="rounded-lg bg-brand-blue px-4 py-2 text-sm font-semibold text-white hover:bg-blue-600 disabled:opacity-50"
             >
-              Save Payment
+              {saving ? "Saving..." : "Save Payment"}
             </button>
           </div>
         </form>

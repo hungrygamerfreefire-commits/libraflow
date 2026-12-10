@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Armchair,
@@ -14,15 +15,8 @@ import {
   CalendarClock,
   Activity,
 } from "lucide-react";
-
-const stats = [
-  { label: "Total Seats", value: "100", sub: "Across 2 floors", icon: Armchair, accent: "text-blue-400 bg-blue-500/10" },
-  { label: "Occupied Seats", value: "74", sub: "74% occupancy", icon: Users, accent: "text-brand-blue bg-blue-500/10" },
-  { label: "Available Seats", value: "26", sub: "Ready for booking", icon: CheckCircle2, accent: "text-brand-green bg-green-500/10" },
-  { label: "Active Students", value: "142", sub: "Multiple shift plans", icon: Users, accent: "text-emerald-400 bg-emerald-500/10" },
-  { label: "Pending Payments", value: "₹18,500", sub: "12 students overdue", icon: AlertCircle, accent: "text-brand-red bg-red-500/10" },
-  { label: "Today's Revenue", value: "₹6,400", sub: "8 payments recorded", icon: IndianRupee, accent: "text-brand-yellow bg-amber-500/10" },
-];
+import { supabase } from "../../lib/supabaseClient";
+import { useAuth } from "../../contexts/AuthContext";
 
 const quickActions = [
   { label: "Add Student", icon: UserPlus, path: "/students" },
@@ -32,36 +26,104 @@ const quickActions = [
   { label: "Record Payment", icon: Receipt, path: "/payments" },
 ];
 
-const recentAdmissions = [
-  { name: "Priya Sharma", detail: "Seat 03 • Morning", date: "Today" },
-  { name: "Aman Verma", detail: "Seat 01 • Afternoon", date: "Yesterday" },
-  { name: "Rahul Kumar", detail: "Seat 01 • Morning", date: "2 days ago" },
-];
-
-const recentPayments = [
-  { name: "Rahul Kumar", amount: "₹700", method: "UPI", status: "Paid" },
-  { name: "Aman Verma", amount: "₹300", method: "Cash", status: "Partial" },
-  { name: "Priya Sharma", amount: "₹700", method: "UPI", status: "Paid" },
-];
-
-const expiringBookings = [
-  { name: "Vikas Yadav", seat: "Seat 09 • Night", expiresIn: "2 days" },
-  { name: "Neha Gupta", seat: "Seat 12 • Day", expiresIn: "3 days" },
-];
-
 export default function DashboardPage() {
   const navigate = useNavigate();
+  const { library } = useAuth();
+  const [metrics, setMetrics] = useState({
+    totalSeats: 0,
+    occupiedSeats: 0,
+    availableSeats: 0,
+    activeStudents: 0,
+    pendingAmount: 0,
+    todayRevenue: 0,
+  });
+  const [recentAdmissions, setRecentAdmissions] = useState([]);
+  const [recentPayments, setRecentPayments] = useState([]);
+  const [expiringBookings, setExpiringBookings] = useState([]);
+
+  useEffect(() => {
+    if (!library?.id) return;
+    const today = new Date().toISOString().split("T")[0];
+
+    const loadDashboard = async () => {
+      const [{ data: seats }, { data: bookings }, { data: students }, { data: payments }] =
+        await Promise.all([
+          supabase.from("seats").select("id, is_active").eq("library_id", library.id),
+          supabase
+            .from("bookings")
+            .select("id, seat_id, end_date, status, students(full_name), seats(seat_number), shifts(name)")
+            .eq("library_id", library.id)
+            .eq("status", "Active"),
+          supabase
+            .from("students")
+            .select("id, full_name, admission_date, is_active")
+            .eq("library_id", library.id)
+            .order("created_at", { ascending: false }),
+          supabase
+            .from("payments")
+            .select("id, amount, payment_date, payment_method, status, students(full_name)")
+            .eq("library_id", library.id)
+            .order("created_at", { ascending: false }),
+        ]);
+
+      const seatList = seats || [];
+      const activeBookings = bookings || [];
+      const studentList = students || [];
+      const paymentList = payments || [];
+
+      const occupiedSet = new Set(activeBookings.map((b) => b.seat_id));
+      const activeSeatCount = seatList.filter((s) => s.is_active).length;
+      const occupiedSeats = occupiedSet.size;
+
+      const todayRevenue = paymentList
+        .filter((p) => p.payment_date === today && (p.status === "Paid" || p.status === "Partial"))
+        .reduce((sum, p) => sum + Number(p.amount), 0);
+
+      const pendingAmount = paymentList
+        .filter((p) => p.status === "Pending" || p.status === "Overdue")
+        .reduce((sum, p) => sum + Number(p.amount), 0);
+
+      setMetrics({
+        totalSeats: seatList.length,
+        occupiedSeats,
+        availableSeats: Math.max(0, activeSeatCount - occupiedSeats),
+        activeStudents: studentList.filter((s) => s.is_active).length,
+        pendingAmount,
+        todayRevenue,
+      });
+
+      setRecentAdmissions(studentList.slice(0, 4));
+      setRecentPayments(paymentList.slice(0, 4));
+
+      const nextWeek = new Date();
+      nextWeek.setDate(nextWeek.getDate() + 7);
+      const nextWeekStr = nextWeek.toISOString().split("T")[0];
+      setExpiringBookings(
+        activeBookings.filter((b) => b.end_date <= nextWeekStr).slice(0, 4)
+      );
+    };
+
+    loadDashboard();
+  }, [library?.id]);
+
+  const stats = [
+    { label: "Total Seats", value: metrics.totalSeats, sub: "Configured seats", icon: Armchair, accent: "text-blue-400 bg-blue-500/10" },
+    { label: "Occupied Seats", value: metrics.occupiedSeats, sub: `${metrics.totalSeats ? Math.round((metrics.occupiedSeats / metrics.totalSeats) * 100) : 0}% occupancy`, icon: Users, accent: "text-brand-blue bg-blue-500/10" },
+    { label: "Available Seats", value: metrics.availableSeats, sub: "Ready for booking", icon: CheckCircle2, accent: "text-brand-green bg-green-500/10" },
+    { label: "Active Students", value: metrics.activeStudents, sub: "Registered members", icon: Users, accent: "text-emerald-400 bg-emerald-500/10" },
+    { label: "Pending Payments", value: `₹${metrics.pendingAmount}`, sub: "Pending / Overdue", icon: AlertCircle, accent: "text-brand-red bg-red-500/10" },
+    { label: "Today's Revenue", value: `₹${metrics.todayRevenue}`, sub: "Today's collection", icon: IndianRupee, accent: "text-brand-yellow bg-amber-500/10" },
+  ];
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-bold text-white sm:text-2xl">Library Overview</h1>
         <p className="mt-1 text-sm text-brand-muted">
-          Real-time snapshot of seats, students, and daily collections.
+          Live snapshot of seats, students, and daily collections from Supabase.
         </p>
       </div>
 
-      {/* Quick Actions */}
       <div className="flex flex-wrap gap-2.5">
         {quickActions.map((action) => {
           const Icon = action.icon;
@@ -78,7 +140,6 @@ export default function DashboardPage() {
         })}
       </div>
 
-      {/* 6 Statistics Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {stats.map((item) => {
           const Icon = item.icon;
@@ -104,86 +165,80 @@ export default function DashboardPage() {
         })}
       </div>
 
-      {/* Bottom Dashboard Sections */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        {/* Recent Admissions */}
         <div className="rounded-xl border border-slate-800 bg-app-card p-5">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-bold text-white">
               <Activity className="h-4 w-4 text-brand-blue" /> Recent Admissions
             </h2>
-            <button
-              onClick={() => navigate("/students")}
-              className="inline-flex items-center gap-1 text-xs text-blue-400 hover:underline"
-            >
+            <button onClick={() => navigate("/students")} className="inline-flex items-center gap-1 text-xs text-blue-400 hover:underline">
               View all <ArrowRight className="h-3 w-3" />
             </button>
           </div>
-          <div className="space-y-3">
-            {recentAdmissions.map((st, i) => (
-              <div key={i} className="flex items-center justify-between rounded-lg bg-app-bg px-3 py-2.5 text-xs">
-                <div>
-                  <p className="font-semibold text-white">{st.name}</p>
-                  <p className="text-brand-muted">{st.detail}</p>
+          {recentAdmissions.length === 0 ? (
+            <p className="text-xs text-brand-muted">No admissions yet.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {recentAdmissions.map((st) => (
+                <div key={st.id} className="flex items-center justify-between rounded-lg bg-app-bg px-3 py-2 text-xs">
+                  <span className="font-semibold text-white">{st.full_name}</span>
+                  <span className="text-brand-muted">{st.admission_date}</span>
                 </div>
-                <span className="text-brand-muted">{st.date}</span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Recent Payments */}
         <div className="rounded-xl border border-slate-800 bg-app-card p-5">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-bold text-white">
               <IndianRupee className="h-4 w-4 text-brand-green" /> Recent Payments
             </h2>
-            <button
-              onClick={() => navigate("/payments")}
-              className="inline-flex items-center gap-1 text-xs text-blue-400 hover:underline"
-            >
+            <button onClick={() => navigate("/payments")} className="inline-flex items-center gap-1 text-xs text-blue-400 hover:underline">
               View all <ArrowRight className="h-3 w-3" />
             </button>
           </div>
-          <div className="space-y-3">
-            {recentPayments.map((p, i) => (
-              <div key={i} className="flex items-center justify-between rounded-lg bg-app-bg px-3 py-2.5 text-xs">
-                <div>
-                  <p className="font-semibold text-white">{p.name}</p>
-                  <p className="text-brand-muted">{p.method} • {p.status}</p>
+          {recentPayments.length === 0 ? (
+            <p className="text-xs text-brand-muted">No payments recorded yet.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {recentPayments.map((p) => (
+                <div key={p.id} className="flex items-center justify-between rounded-lg bg-app-bg px-3 py-2 text-xs">
+                  <div>
+                    <p className="font-semibold text-white">{p.students?.full_name}</p>
+                    <p className="text-brand-muted">{p.payment_method} • {p.status}</p>
+                  </div>
+                  <span className="font-bold text-green-400">₹{p.amount}</span>
                 </div>
-                <span className="font-bold text-green-400">{p.amount}</span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Upcoming Booking Expirations */}
         <div className="rounded-xl border border-slate-800 bg-app-card p-5">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-bold text-white">
               <CalendarClock className="h-4 w-4 text-brand-yellow" /> Expiring Soon
             </h2>
-            <button
-              onClick={() => navigate("/bookings")}
-              className="inline-flex items-center gap-1 text-xs text-blue-400 hover:underline"
-            >
+            <button onClick={() => navigate("/bookings")} className="inline-flex items-center gap-1 text-xs text-blue-400 hover:underline">
               Manage <ArrowRight className="h-3 w-3" />
             </button>
           </div>
-          <div className="space-y-3">
-            {expiringBookings.map((b, i) => (
-              <div key={i} className="flex items-center justify-between rounded-lg bg-app-bg px-3 py-2.5 text-xs">
-                <div>
-                  <p className="font-semibold text-white">{b.name}</p>
-                  <p className="text-brand-muted">{b.seat}</p>
+          {expiringBookings.length === 0 ? (
+            <p className="text-xs text-brand-muted">No bookings expiring in next 7 days.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {expiringBookings.map((b) => (
+                <div key={b.id} className="flex items-center justify-between rounded-lg bg-app-bg px-3 py-2 text-xs">
+                  <div>
+                    <p className="font-semibold text-white">{b.students?.full_name}</p>
+                    <p className="text-brand-muted">{b.seats?.seat_number} • {b.shifts?.name}</p>
+                  </div>
+                  <span className="text-amber-400">{b.end_date}</span>
                 </div>
-                <span className="rounded bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-400">
-                  {b.expiresIn}
-                </span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

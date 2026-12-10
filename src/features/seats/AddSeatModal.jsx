@@ -3,32 +3,25 @@ import { X, Plus } from "lucide-react";
 
 export default function AddSeatModal({ floors, onClose, onAddSeats }) {
   const [prefix, setPrefix] = useState("Seat");
-  const [startNum, setStartNum] = useState(25);
+  const [startNum, setStartNum] = useState(1);
   const [count, setCount] = useState(1);
-  const [floor, setFloor] = useState(floors[0] || "Ground Floor");
+  const [floorId, setFloorId] = useState(floors[0]?.id || "");
+  const [saving, setSaving] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setSaving(true);
     const qty = Math.max(1, Math.min(50, Number(count)));
     const start = Math.max(1, Number(startNum));
 
-    const newSeats = Array.from({ length: qty }, (_, i) => {
-      const num = String(start + i).padStart(2, "0");
-      return {
-        id: `seat-${Date.now()}-${i}`,
-        seatNumber: `${prefix.trim()} ${num}`,
-        floor,
-        isActive: true,
-        shifts: [
-          { id: "s1", name: "Morning", timing: "06 AM–10 AM", student: null, payment: null, status: "available" },
-          { id: "s2", name: "Day", timing: "10 AM–02 PM", student: null, payment: null, status: "available" },
-          { id: "s3", name: "Evening", timing: "02 PM–06 PM", student: null, payment: null, status: "available" },
-          { id: "s4", name: "Night", timing: "06 PM–10 PM", student: null, payment: null, status: "available" },
-        ],
-      };
-    });
+    const newSeats = Array.from({ length: qty }, (_, i) => ({
+      seat_number: `${prefix.trim()} ${String(start + i).padStart(2, "0")}`,
+      floor_id: floorId || null,
+      is_active: true,
+    }));
 
-    onAddSeats(newSeats);
+    await onAddSeats(newSeats);
+    setSaving(false);
     onClose();
   };
 
@@ -83,12 +76,12 @@ export default function AddSeatModal({ floors, onClose, onAddSeats }) {
             <div>
               <label className="mb-1 block text-xs font-medium text-brand-muted">Floor / Room</label>
               <select
-                value={floor}
-                onChange={(e) => setFloor(e.target.value)}
+                value={floorId}
+                onChange={(e) => setFloorId(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-app-bg px-3 py-2 text-sm text-white focus:border-brand-blue focus:outline-none"
               >
                 {floors.map((f) => (
-                  <option key={f} value={f}>{f}</option>
+                  <option key={f.id} value={f.id}>{f.name}</option>
                 ))}
               </select>
             </div>
@@ -104,9 +97,10 @@ export default function AddSeatModal({ floors, onClose, onAddSeats }) {
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-blue px-4 py-2 text-sm font-semibold text-white hover:bg-blue-600"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-blue px-4 py-2 text-sm font-semibold text-white hover:bg-blue-600 disabled:opacity-50"
             >
-              <Plus className="h-4 w-4" /> Add {count > 1 ? `${count} Seats` : "Seat"}
+              <Plus className="h-4 w-4" /> {saving ? "Saving..." : `Add ${count > 1 ? `${count} Seats` : "Seat"}`}
             </button>
           </div>
         </form>
